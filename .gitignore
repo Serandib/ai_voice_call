@@ -1,0 +1,8 @@
+node_modules
+.next
+data/db.json
+data/voice-cache
+*.log
+.env
+.env.local
+.env*.local

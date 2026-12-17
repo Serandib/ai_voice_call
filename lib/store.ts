@@ -1,12 +1,21 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { defaultWeek } from "./blank";
 import { LANGUAGES } from "./languages";
 import { emptyDatabase } from "./seed";
 import type { Company, Database } from "./types";
 
-const file = path.join(process.cwd(), "data", "db.json");
+const projectFile = path.join(process.cwd(), "data", "db.json");
+const onVercel = Boolean(process.env.VERCEL);
 
+function storageFile() {
+  // The deployment filesystem is read-only. /tmp is the only place a function can write,
+  // and it lasts only for that one running instance.
+  return onVercel ? path.join(os.tmpdir(), "front-office-db.json") : projectFile;
+}
+
+let memory: Database | null = null;
 let chain: Promise<void> = Promise.resolve();
 
 function normalizeCompany(raw: Partial<Company>): Company {
@@ -38,13 +47,8 @@ function normalizeCompany(raw: Partial<Company>): Company {
   };
 }
 
-function readDisk(): Database {
-  if (!fs.existsSync(file)) {
-    const seeded = emptyDatabase();
-    writeDisk(seeded);
-    return seeded;
-  }
-  const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Database>;
+function parseDb(raw: string): Database {
+  const parsed = JSON.parse(raw) as Partial<Database>;
   return {
     companies: (parsed.companies || []).map((company) => normalizeCompany(company)),
     calls: parsed.calls || [],
@@ -52,11 +56,43 @@ function readDisk(): Database {
   };
 }
 
+function readDisk(): Database {
+  if (onVercel && memory) return memory;
+
+  const file = storageFile();
+  try {
+    if (fs.existsSync(file)) {
+      const db = parseDb(fs.readFileSync(file, "utf8"));
+      if (onVercel) memory = db;
+      return db;
+    }
+  } catch (error) {
+    console.error("Front Office could not read the database file.", error);
+    if (!onVercel) throw error;
+  }
+
+  const seeded = emptyDatabase();
+  if (onVercel) {
+    // data/db.json is not deployed (it is gitignored), and creating it here throws.
+    memory = seeded;
+    return seeded;
+  }
+  writeDisk(seeded);
+  return seeded;
+}
+
 function writeDisk(db: Database) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(db, null, 2));
-  fs.renameSync(temp, file);
+  if (onVercel) memory = db;
+  const file = storageFile();
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temp = `${file}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify(db, null, 2));
+    fs.renameSync(temp, file);
+  } catch (error) {
+    if (!onVercel) throw error;
+    console.error("Front Office could not save the database on this Vercel instance.", error);
+  }
 }
 
 export function getDb() {

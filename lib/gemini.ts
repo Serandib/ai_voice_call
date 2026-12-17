@@ -231,7 +231,10 @@ export async function completeDesk(input: {
 }
 
 const spokenClips = new Map<string, Buffer>();
-const voiceDir = path.join(process.cwd(), "data", "voice-cache");
+
+function voiceDir() {
+  return process.env.VERCEL ? path.join("/tmp", "voice-cache") : path.join(process.cwd(), "data", "voice-cache");
+}
 
 function voiceKey(text: string, language: string) {
   return `${language}\n${TTS_VOICE}\n${text.trim()}`;
@@ -240,17 +243,26 @@ function voiceKey(text: string, language: string) {
 function readCachedVoice(key: string) {
   const memory = spokenClips.get(key);
   if (memory) return memory;
-  const file = path.join(voiceDir, `${crypto.createHash("sha256").update(key).digest("hex")}.wav`);
-  if (!fs.existsSync(file)) return null;
-  const bytes = fs.readFileSync(file);
-  spokenClips.set(key, bytes);
-  return bytes;
+  try {
+    const file = path.join(voiceDir(), `${crypto.createHash("sha256").update(key).digest("hex")}.wav`);
+    if (!fs.existsSync(file)) return null;
+    const bytes = fs.readFileSync(file);
+    spokenClips.set(key, bytes);
+    return bytes;
+  } catch {
+    return null;
+  }
 }
 
 function storeVoice(key: string, wav: Buffer) {
   spokenClips.set(key, wav);
-  fs.mkdirSync(voiceDir, { recursive: true });
-  fs.writeFileSync(path.join(voiceDir, `${crypto.createHash("sha256").update(key).digest("hex")}.wav`), wav);
+  try {
+    const dir = voiceDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${crypto.createHash("sha256").update(key).digest("hex")}.wav`), wav);
+  } catch {
+    // The clip is already in memory. A read-only disk must not fail the call.
+  }
 }
 
 function speechStyle(language: AiLanguage | "both") {
